@@ -1,0 +1,59 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: proxy
+      POSTGRES_PASSWORD: proxy_dev_password
+      POSTGRES_DB: agent_pay
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./migrations:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U proxy -d agent_pay"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  proxy:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      DATABASE_URL: postgres://proxy:proxy_dev_password@postgres:5432/agent_pay?sslmode=disable
+      REDIS_ADDR: redis:6379
+      PORT: ":8080"
+      WEBHOOK_SECRET: dev_webhook_secret
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  tester:
+    image: golang:1.24
+    profiles: ["test"]
+    working_dir: /app
+    volumes:
+      - .:/app
+    environment:
+      CGO_ENABLED: "1"
+      DATABASE_URL: postgres://proxy:proxy_dev_password@postgres:5432/agent_pay?sslmode=disable
+      REDIS_ADDR: redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["sh", "-c", "go mod tidy && go test -v -race ./..."]
